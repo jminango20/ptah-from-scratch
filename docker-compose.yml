@@ -1,0 +1,231 @@
+# ptah-from-scratch: Ptah Framework simulation — 7 containers on a shared Docker network
+#
+# Privacy architecture (each service only sees what it needs to know):
+#   - FI1 domain:    fi1-tx-node, balance-node-fi1
+#   - FI2 domain:    fi2-tx-node, balance-node-fi2
+#   - Shared infra:  governance, matcher, dispatcher, proof-service
+
+x-build-args: &build-base
+  context: .
+  dockerfile: Dockerfile.base
+
+services:
+
+  # ── Shared Network Services ────────────────────────────────────────────────
+
+  governance:
+    build:
+      <<: *build-base
+      args:
+        SERVICE: governance
+    image: ptah-from-scratch-governance:latest
+    container_name: governance
+    ports:
+      - "8090:8090"
+    environment:
+      PORT: "8090"
+      BALANCE_NODE_FI1_URL: "http://balance-node-fi1:8093"
+      BALANCE_NODE_FI2_URL: "http://balance-node-fi2:8094"
+      FI1_IDENTITY_PUBKEY: "${FI1_IDENTITY_PUBLIC_KEY}"
+      FI2_IDENTITY_PUBKEY: "${FI2_IDENTITY_PUBLIC_KEY}"
+    networks:
+      - ptah-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8090/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  matcher:
+    build:
+      <<: *build-base
+      args:
+        SERVICE: matcher
+    image: ptah-from-scratch-matcher:latest
+    container_name: matcher
+    ports:
+      - "8091:8091"
+    environment:
+      PORT: "8091"
+    networks:
+      - ptah-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8091/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  dispatcher:
+    build:
+      <<: *build-base
+      args:
+        SERVICE: dispatcher
+    image: ptah-from-scratch-dispatcher:latest
+    container_name: dispatcher
+    ports:
+      - "8092:8092"
+    environment:
+      PORT: "8092"
+    networks:
+      - ptah-net
+    depends_on:
+      balance-node-fi1:
+        condition: service_healthy
+      balance-node-fi2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8092/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  proof-service:
+    build:
+      <<: *build-base
+      args:
+        SERVICE: proof-service
+    image: ptah-from-scratch-proof-service:latest
+    container_name: proof-service
+    ports:
+      - "8095:8095"
+    environment:
+      PORT: "8095"
+    networks:
+      - ptah-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8095/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── FI1 Domain ─────────────────────────────────────────────────────────────
+
+  balance-node-fi1:
+    build:
+      <<: *build-base
+      args:
+        SERVICE: balance-node
+    image: ptah-from-scratch-balance-node:latest
+    container_name: balance-node-fi1
+    ports:
+      - "8093:8093"
+    environment:
+      PORT: "8093"
+      JDBC_URL: "jdbc:h2:mem:balance-fi1;DB_CLOSE_DELAY=-1"
+      SEED_FI1_BONDS_WALLET: "fi1-bonds-wallet"
+      SEED_FI2_BONDS_WALLET: "fi2-bonds-wallet"
+    networks:
+      - ptah-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8093/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  fi1-tx-node:
+    build:
+      <<: *build-base
+      args:
+        SERVICE: tx-node
+    image: ptah-from-scratch-tx-node:latest
+    container_name: fi1-tx-node
+    ports:
+      - "8081:8081"
+    environment:
+      PORT: "8081"
+      FI_ID: "FI1"
+      IDENTITY_PRIVATE_KEY: "${FI1_IDENTITY_PRIVATE_KEY}"
+      IDENTITY_PUBLIC_KEY:  "${FI1_IDENTITY_PUBLIC_KEY}"
+      FI1_IDENTITY_PUBKEY:  "${FI1_IDENTITY_PUBLIC_KEY}"
+      FI2_IDENTITY_PUBKEY:  "${FI2_IDENTITY_PUBLIC_KEY}"
+      GOVERNANCE_URL:       "http://governance:8090"
+      MATCHER_URL:          "http://matcher:8091"
+      DISPATCHER_URL:       "http://dispatcher:8092"
+      PROOF_SERVICE_URL:    "http://proof-service:8095"
+      COUNTERPARTY_TX_NODE_URL: "http://fi2-tx-node:8081"
+    networks:
+      - ptah-net
+    depends_on:
+      governance:
+        condition: service_healthy
+      matcher:
+        condition: service_healthy
+      dispatcher:
+        condition: service_healthy
+      proof-service:
+        condition: service_healthy
+      balance-node-fi1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── FI2 Domain ─────────────────────────────────────────────────────────────
+
+  balance-node-fi2:
+    build:
+      <<: *build-base
+      args:
+        SERVICE: balance-node
+    image: ptah-from-scratch-balance-node:latest
+    container_name: balance-node-fi2
+    ports:
+      - "8094:8094"
+    environment:
+      PORT: "8094"
+      JDBC_URL: "jdbc:h2:mem:balance-fi2;DB_CLOSE_DELAY=-1"
+      SEED_FI1_CBDC_WALLET:  "fi1-cbdc-wallet"
+      SEED_FI2_CBDC_WALLET:  "fi2-cbdc-wallet"
+    networks:
+      - ptah-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8094/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  fi2-tx-node:
+    build:
+      <<: *build-base
+      args:
+        SERVICE: tx-node
+    image: ptah-from-scratch-tx-node:latest
+    container_name: fi2-tx-node
+    ports:
+      - "8082:8081"
+    environment:
+      PORT: "8081"
+      FI_ID: "FI2"
+      IDENTITY_PRIVATE_KEY: "${FI2_IDENTITY_PRIVATE_KEY}"
+      IDENTITY_PUBLIC_KEY:  "${FI2_IDENTITY_PUBLIC_KEY}"
+      FI1_IDENTITY_PUBKEY:  "${FI1_IDENTITY_PUBLIC_KEY}"
+      FI2_IDENTITY_PUBKEY:  "${FI2_IDENTITY_PUBLIC_KEY}"
+      GOVERNANCE_URL:       "http://governance:8090"
+      MATCHER_URL:          "http://matcher:8091"
+      DISPATCHER_URL:       "http://dispatcher:8092"
+      PROOF_SERVICE_URL:    "http://proof-service:8095"
+      COUNTERPARTY_TX_NODE_URL: "http://fi1-tx-node:8081"
+    networks:
+      - ptah-net
+    depends_on:
+      governance:
+        condition: service_healthy
+      matcher:
+        condition: service_healthy
+      dispatcher:
+        condition: service_healthy
+      proof-service:
+        condition: service_healthy
+      balance-node-fi2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  ptah-net:
+    driver: bridge

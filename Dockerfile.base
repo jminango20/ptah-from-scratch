@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1
+#
+# Shared multi-stage Dockerfile for all ptah services.
+#
+# IMPORTANT: All 6 services are compiled in ONE RUN so Gradle downloads
+# dependencies only once (not 6 times in parallel). This cuts build time
+# from ~40 min to ~3 min after the first run.
+#
+# Usage (via docker-compose):
+#   docker-compose up --build
+#
+# Usage (standalone):
+#   docker build --build-arg SERVICE=governance -f Dockerfile.base -t ptah-governance .
+
+# ── Stage 1: Build ALL fat JARs ─────────────────────────────────────────────
+FROM gradle:8.5-jdk21 AS build
+WORKDIR /app
+
+COPY settings.gradle.kts .
+COPY build.gradle.kts .
+COPY gradle/ gradle/
+COPY shared/ shared/
+COPY services/ services/
+
+# --mount=type=cache keeps the Gradle dependency cache across rebuilds.
+# All 6 services built in one command → deps downloaded once.
+RUN --mount=type=cache,target=/root/.gradle \
+    gradle \
+      :services:governance:jar \
+      :services:matcher:jar \
+      :services:dispatcher:jar \
+      :services:balance-node:jar \
+      :services:tx-node:jar \
+      :services:proof-service:jar \
+      --no-daemon -x test
+
+# ── Stage 2: Lightweight JRE runtime ────────────────────────────────────────
+FROM eclipse-temurin:21-jre-alpine
+WORKDIR /app
+ARG SERVICE
+
+# Copy all JARs for this service, then keep only the fat JAR (exclude *-plain.jar)
+COPY --from=build /app/services/${SERVICE}/build/libs/ ./jars/
+RUN ls jars/ | grep -v plain | grep '\.jar$' | head -1 \
+    | xargs -I{} mv jars/{} app.jar \
+    && rm -rf jars/
+
+ENTRYPOINT ["java", "-jar", "app.jar"]
